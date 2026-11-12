@@ -178,7 +178,7 @@ sealed class Overlay : Window
         keyboard.Definition+=(g,uid)=>Dispatcher.BeginInvoke(()=>{if(layout?.Uid==uid){geometry=g;BuildBoard();RefreshLabels();}});
         keyHook.Key+=(vk,down)=>{
             if(down) downKeys.Add(vk); else downKeys.Remove(vk);
-            if(!physical || vk is 16 or 160 or 161) Paint();
+            if(!physical || vk is 16 or 160 or 161) RequestPaint();
         };
         SourceInitialized+=(s,e)=>{
             hwnd=new WindowInteropHelper(this).Handle;
@@ -512,7 +512,18 @@ sealed class Overlay : Window
             Close(); File.Delete(temp);
         }
     }
-    static SolidColorBrush Brush(string color)=>new((Color)ColorConverter.ConvertFromString(color));
+    static readonly Dictionary<string,SolidColorBrush> brushes=new();
+    // Brushes are created once and frozen, so repeated Paint() calls reuse the same instances.
+    static SolidColorBrush Brush(string color) {
+        if(!brushes.TryGetValue(color,out var brush)){brush=new((Color)ColorConverter.ConvertFromString(color));brush.Freeze();brushes[color]=brush;}
+        return brush;
+    }
+    static bool SameMatrix(bool[,]? a,bool[,]? b) {
+        if(a==null || b==null)return a==b;
+        if(a.GetLength(0)!=b.GetLength(0) || a.GetLength(1)!=b.GetLength(1))return false;
+        for(int r=0;r<a.GetLength(0);r++)for(int c=0;c<a.GetLength(1);c++)if(a[r,c]!=b[r,c])return false;
+        return true;
+    }
     static Button Button(string text,Action action) {
         var b=new Button {Content=text,Background=Brush("#253247"),Foreground=Brush("#DFE8F6"),BorderThickness=new Thickness(0),Padding=new Thickness(10,5,10,5),Margin=new Thickness(3,0,0,0),Cursor=Cursors.Hand};
         b.Click+=(s,e)=>action(); return b;
@@ -528,6 +539,7 @@ sealed class Overlay : Window
         foreach(var control in controls) control.Visibility=on?Visibility.Hidden:Visibility.Visible;
         resizeGrip.Visibility=on?Visibility.Hidden:Visibility.Visible;
         title.Text=$"CORNE / LAYER {Highest(mask)}"+(on?" · LOCKED":"");SaveSettings();
+        Paint();
     }
     static int Highest(uint state) { for(int i=31;i>=0;i--) if((state&(1u<<i))!=0) return i; return 0; }
     void Load(string path) {
@@ -653,6 +665,14 @@ sealed class Overlay : Window
         Paint();
     }
     bool[,]? matrix;
+    // State as of the last Paint(); OnFrame skips repainting when nothing it draws has changed.
+    bool[,]? paintedMatrix;
+    bool paintedPhysical,paintedVerified,paintQueued;
+    void RequestPaint() {
+        if(paintQueued)return;
+        paintQueued=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render,new Action(()=>{paintQueued=false;Paint();}));
+    }
     void OnFrame(KeyboardFrame f) {
         if(layout==null || f.Pressed.GetLength(0)!=layout.Rows || f.Pressed.GetLength(1)!=layout.Cols) return;
         physical=f.Physical; verified=f.Layers!=null; connection=f.Status; matrix=f.Pressed;
@@ -662,9 +682,12 @@ sealed class Overlay : Window
         bool shortcut=downKeys.Any(k=>k is 17 or 18 or 91 or 92 or 162 or 163 or 164 or 165);
         if(physical){usage?.Observe(f.Pressed,Highest(mask),layout,shortcut,activeMask:mask);wpm?.Observe(f.Pressed,layout,mask,shortcut);}
         else{usage?.Disconnect();wpm?.Disconnect();}
-        status.Text=connection;
-        status.Foreground=Brush(verified?"#71DDC0":physical?"#EAC77C":"#ACB8CB");
-        if(mask!=before) RefreshLabels(); else Paint();
+        // Only write the status text and colour when they differ from what is shown.
+        var tint=Brush(verified?"#71DDC0":physical?"#EAC77C":"#ACB8CB");
+        if(status.Text!=connection) status.Text=connection;
+        if(status.Foreground!=tint) status.Foreground=tint;
+        if(mask!=before) RefreshLabels();
+        else if(physical!=paintedPhysical || verified!=paintedVerified || !SameMatrix(matrix,paintedMatrix)) Paint();
     }
     void RefreshWpm() {
         wpmBadge.Text=$"{wpm?.Current()??0:0} WPM\nAvg {wpm?.Average??0:0.0}";
@@ -675,7 +698,14 @@ sealed class Overlay : Window
         layerBadge.ToolTip=verified?"Keyboard-verified layer":"Inferred layer · sync using the tray if needed";
         int? scope=heatmapCurrentLayer?Highest(mask):null;
         bool shifted=downKeys.Any(k=>k is 16 or 160 or 161);
-        long maximum=heatmap && usage!=null?cells.Keys.Select(p=>usage.Count(p.Item1,p.Item2,scope)).DefaultIfEmpty(0).Max():0;
+        // Per-position stats are only needed for the heatmap and for the tooltips shown with the controls.
+        var counts=new Dictionary<(int row,int col),long>();
+        var corrections=new Dictionary<(int row,int col),long>();
+        var eligible=new Dictionary<(int row,int col),long>();
+        if(usage!=null && (heatmap || !clickThrough)) {
+            counts=usage.Totals("counts",scope); corrections=usage.Totals("corrections",scope); eligible=usage.Totals("eligible",scope);
+        }
+        long maximum=heatmap && usage!=null?cells.Keys.Select(p=>counts.GetValueOrDefault(p)).DefaultIfEmpty(0).Max():0;
         foreach(var (pos,key) in cells) {
             bool pressed=physical && matrix!=null && matrix[pos.Item1,pos.Item2];
             if(!physical) {
@@ -683,14 +713,15 @@ sealed class Overlay : Window
                 // Output events cannot identify a physical macro, layer, or duplicate key.
                 int vk=Native.Vk(code); pressed=vk!=0 && downKeys.Contains(vk);
             }
-            long count=usage?.Count(pos.Item1,pos.Item2,scope)??0;
+            long count=counts.GetValueOrDefault(pos);
             var background=Brush("#202C3E");
-            long evaluated=usage?.Evaluated(pos.Item1,pos.Item2,scope)??0,corrected=usage?.Corrected(pos.Item1,pos.Item2,scope)??0;
+            long evaluated=eligible.GetValueOrDefault(pos),corrected=corrections.GetValueOrDefault(pos);
             double rate=evaluated>0?(double)corrected/evaluated:0;
             if(heatmap && (correctionMap?corrected>0:count>0) && maximum>0) {
                 // Square-root scaling keeps moderately used keys visible beside hot keys.
                 double intensity=correctionMap?Math.Min(1,rate/0.20):Math.Sqrt((double)count/maximum);
-                background=new SolidColorBrush(Color.FromRgb((byte)(42+200*intensity),(byte)(75+62*intensity),(byte)(110-42*intensity)));
+                var heat=new SolidColorBrush(Color.FromRgb((byte)(42+200*intensity),(byte)(75+62*intensity),(byte)(110-42*intensity)));
+                heat.Freeze(); background=heat;
             }
             key.Background=pressed?Brush("#65E1C2"):background;
             key.BorderBrush=Brush(pressed?"#BAFFEB":"#35445B");
@@ -699,7 +730,8 @@ sealed class Overlay : Window
             string? shiftedLabel=Layout.ShiftSymbol(assignment);
             string legend=shiftedLabel!=null && shifted?shiftedLabel:layout.Label(assignment)+(shiftLegends && shiftedLabel!=null?$" / {shiftedLabel}":"");
             labels[pos].Text=legend+(heatmap?correctionMap?evaluated>0?$"\n{rate:P0}":"\n—":$"\n{count:N0}":"");
-            key.ToolTip=$"{assignment} · Matrix {pos.Item1},{pos.Item2} · {count:N0} presses · {corrected}/{evaluated} possible corrections ({rate:P1})"+(heatmapCurrentLayer?" on current layer":" across all layers");
+            if(!clickThrough) key.ToolTip=$"{assignment} · Matrix {pos.Item1},{pos.Item2} · {count:N0} presses · {corrected}/{evaluated} possible corrections ({rate:P1})"+(heatmapCurrentLayer?" on current layer":" across all layers");
         }
+        paintedMatrix=matrix==null?null:(bool[,])matrix.Clone(); paintedPhysical=physical; paintedVerified=verified;
     }
 }

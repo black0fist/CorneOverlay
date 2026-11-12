@@ -61,6 +61,18 @@ sealed class Usage
     long Sum(Dictionary<string,long> source,int row,int col,int? layer)=>layer.HasValue?source.GetValueOrDefault($"{layer}:{row}:{col}"):source.Where(p=>p.Key.EndsWith($":{row}:{col}")).Sum(p=>p.Value);
     public long Corrected(int row,int col,int? layer=null)=>Sum(Corrections,row,col,layer);
     public long Evaluated(int row,int col,int? layer=null)=>Sum(Eligible,row,col,layer);
+    // One pass per dictionary: per-position totals for "counts", "corrections" or "eligible", optionally for one layer.
+    public Dictionary<(int row,int col),long> Totals(string kind,int? layer) {
+        var source=kind switch{"corrections"=>Corrections,"eligible"=>Eligible,_=>Counts};
+        var totals=new Dictionary<(int row,int col),long>();
+        foreach(var entry in source) {
+            var parts=entry.Key.Split(':');
+            if(parts.Length!=3 || !int.TryParse(parts[0],out int l) || !int.TryParse(parts[1],out int r) || !int.TryParse(parts[2],out int c))continue;
+            if(layer.HasValue && l!=layer.Value)continue;
+            totals[(r,c)]=totals.GetValueOrDefault((r,c))+entry.Value;
+        }
+        return totals;
+    }
     public void Save() {
         if(!dirty)return;
         File.WriteAllText(Path+".tmp",JsonSerializer.Serialize(new{version=2,uid=Uid.ToString(),counts=Counts,corrections=Corrections,eligible=Eligible},new JsonSerializerOptions{WriteIndented=true}));

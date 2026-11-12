@@ -15,17 +15,29 @@ sealed class Hid : IDisposable
     Hid(string path, SafeFileHandle h, ushort vid, ushort pid, int input, int output)
     { Path=path; handle=h; Vid=vid; Pid=pid; InputLength=input; OutputLength=output; stream=new FileStream(h,FileAccess.ReadWrite,64,true); }
 
+    // A timed-out or failed query may leave a late reply in the pipe, so the handle is marked broken and the caller reconnects.
+    bool broken;
     public async Task<byte[]> Query(byte[] command, CancellationToken stop)
     {
+        if(broken) throw new IOException("HID device needs reconnect");
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(600);
-        var report=new byte[OutputLength];
-        Array.Copy(command,0,report,1,Math.Min(command.Length,report.Length-1));
-        await stream.WriteAsync(report,timeout.Token);
-        var answer=new byte[InputLength];
-        int n=await stream.ReadAsync(answer,timeout.Token);
-        if(n<33) throw new IOException("Short HID report");
-        return answer.Skip(1).Take(32).ToArray();
+        try {
+            var report=new byte[OutputLength];
+            Array.Copy(command,0,report,1,Math.Min(command.Length,report.Length-1));
+            await stream.WriteAsync(report,timeout.Token);
+            var answer=new byte[InputLength];
+            int n=await stream.ReadAsync(answer,timeout.Token);
+            if(n<33) throw new IOException("Short HID report");
+            return answer.Skip(1).Take(32).ToArray();
+        }
+        catch(OperationCanceledException) {
+            if(stop.IsCancellationRequested) throw;
+            broken=true; throw new IOException("HID query timed out");
+        }
+        catch {
+            broken=true; throw;
+        }
     }
     public void Dispose() { stream.Dispose(); handle.Dispose(); }
 

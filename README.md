@@ -4,6 +4,14 @@ A Windows tray overlay for Vial keyboards (built for a Corne 6x4): live key high
 
 ![preview](docs/preview.png)
 
+## Privacy
+
+- The app installs a Windows low-level keyboard hook to see which keys are held, for Shift legends, shortcut detection and the highlight fallback.
+- It keeps only the current held-key state in memory.
+- Usage counts and WPM are stored as aggregates per physical position in the `Data` folder.
+- No typed text, key sequence or timestamps are stored or sent anywhere, and the app makes no network calls. The only browser link it opens is vial.rocks, on request.
+- It only opens the keyboard's vendor-defined raw HID interface (usage page 0xFF60).
+
 ## Build
 
 ```

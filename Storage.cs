@@ -6,13 +6,10 @@ static class Storage
     public static string Root=AppContext.BaseDirectory;
     public static void Initialize(bool test) {
         if(test){Root=AppContext.BaseDirectory;return;}
-        // AppData is virtualized for processes launched by the packaged Codex app.
-        // A portable data directory gives Explorer and Codex the same actual files.
+        // The portable Data folder sits beside the exe; older locations are imported once.
         Root=Path.Combine(AppContext.BaseDirectory,"Data");
         Directory.CreateDirectory(Root);
         var folders=new List<string>{AppContext.BaseDirectory,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CorneOverlay")};
-        string packages=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"AppData","Local","Packages");
-        if(Directory.Exists(packages))foreach(var package in Directory.EnumerateDirectories(packages,"OpenAI.Codex_*"))folders.Add(Path.Combine(package,"LocalCache","Local","CorneOverlay"));
         var files=folders.Distinct().Where(Directory.Exists).SelectMany(folder=>Directory.EnumerateFiles(folder,"*.json"))
             .Where(file=>Path.GetFileName(file)=="overlay-settings.json" || Path.GetFileName(file).StartsWith("usage-") || Path.GetFileName(file).StartsWith("wpm-"));
         foreach(var group in files.GroupBy(Path.GetFileName)) {
