@@ -4,6 +4,14 @@ A Windows tray overlay for Vial keyboards (built for a Corne 6x4): live key high
 
 ![preview](docs/preview.png)
 
+## Download
+
+Get `CorneOverlay.exe` from the [latest release](https://github.com/black0fist/CorneOverlay/releases/latest) (Windows x64, no .NET installation needed) and put it in a folder of its own, because it keeps its settings in a `Data` folder beside it. The program is not code-signed, so Windows SmartScreen may warn you the first time. The release page lists the file's SHA-256, or you can build it yourself.
+
+## Tested hardware
+
+It has only been tested on one keyboard: a Corne with 60 keys and two encoders, running Vial protocol 6. Other Vial keyboards may work, because the layout is read from the keyboard, but they are untested. Please open an issue with what you find.
+
 ## Privacy
 
 - The app installs a Windows low-level keyboard hook to see which keys are held, for Shift legends, shortcut detection and the highlight fallback.
@@ -59,11 +67,11 @@ missed short presses, disconnects, and a mismatch between the saved file and
 the keyboard can leave inferred state out of sync. Select the correct layer
 again if that happens. Layer buttons affect the display only.
 
-The optional firmware-layer-bridge.c supplied beside this folder exposes
+The optional firmware/firmware-layer-bridge.c in the source code exposes
 authoritative layer/default-layer masks through a read-only HID query. It
 must be integrated into the correct keyboard firmware source and compiled
-for that board. It is NOT a standalone file to flash. Nothing has been
-flashed or changed on your keyboard. With that bridge the app automatically
+for that board. It is NOT a standalone file to flash. The app itself never
+flashes or changes the keyboard. With that bridge the app automatically
 shows "verified layer" and recovers actual state after reconnecting.
 
 If the keyboard is unavailable or locked, Windows output-key events provide
@@ -156,8 +164,8 @@ Unlocked physical matrix reads confirmed.
 21 model checks and UI checks passed for physical geometry, layer-toggle
 tracking, key press/release, file reload, invalid save preservation, opacity,
 transparent pixels, resizing, tray menu actions, and control visibility.
-Exact firmware layer reporting is implemented but has not been tested on
-your keyboard because its current firmware does not expose that bridge.
+Exact firmware layer reporting is implemented but has not been tested on a
+real keyboard yet, because the test board's firmware does not include that bridge.
 
 Source references:
 https://github.com/vial-kb/vial-qmk/blob/vial/quantum/via.c
@@ -194,3 +202,7 @@ changes keep overlay-settings.json.bak. If JSON becomes unreadable, the backup
 is recovered; without a valid backup, the original is protected from overwrite.
 Tray > Open saved data folder opens this directory.
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Licenses of the software included in the .exe are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
